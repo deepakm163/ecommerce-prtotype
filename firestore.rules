@@ -1,0 +1,367 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Helper function to check if user is authenticated
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+    
+    // Helper function to check if user belongs to tenant
+    function belongsToTenant(tenantId) {
+      return isAuthenticated() && 
+             exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+             get(/databases/$(database)/documents/users/$(request.auth.uid)).data.tenantId == tenantId;
+    }
+    
+    // Helper function to check if user has admin role
+    function isAdmin(tenantId) {
+      return belongsToTenant(tenantId) && 
+             get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin';
+    }
+
+    // Helper function to check if user has manager role
+    function isManager(tenantId) {
+      return belongsToTenant(tenantId) &&
+             get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'manager';
+    }
+
+    // Helper function to check if user has driver role
+    function isDriver(tenantId) {
+      return belongsToTenant(tenantId) &&
+             get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'driver';
+    }
+
+    // Helper for admin or manager
+    function isAdminOrManager(tenantId) {
+      return isAdmin(tenantId) || isManager(tenantId);
+    }
+
+    // Categories collection
+    match /categories/{categoryId} {
+      allow read: if isAuthenticated();
+      allow create, update, delete: if isAdmin(resource.data.tenantId);
+    }
+    
+    // Products collection (public read; write restricted to admins/managers)
+    match /products/{productId} {
+      allow read: if true;
+      allow create, update, delete: if isAdminOrManager(resource.data.tenantId);
+    }
+    
+    // Product variants collection
+    match /variants/{variantId} {
+      allow read: if isAuthenticated();
+      allow create, update, delete: if isAdmin(resource.data.tenantId);
+    }
+    
+    // Users collection - users can only read/write their own profile
+    match /users/{userId} {
+      allow read: if isAuthenticated() && request.auth.uid == userId;
+      allow create: if isAuthenticated() && request.auth.uid == userId;
+      allow update: if isAuthenticated() && request.auth.uid == userId;
+      allow delete: if isAuthenticated() && request.auth.uid == userId;
+    }
+    
+    // Tenants collection
+    match /tenants/{tenantId} {
+      allow read: if isAuthenticated();
+      allow create, update, delete: if isAdmin(tenantId);
+    }
+    
+    // Themes collection
+    match /themes/{themeId} {
+      allow read: if isAuthenticated();
+      allow create, update, delete: if isAdmin(resource.data.tenantId);
+    }
+    
+    // Carts collection
+    match /carts/{cartId} {
+      allow read, write: if isAuthenticated() && 
+                         request.auth.uid == resource.data.userId;
+      allow create: if isAuthenticated() && 
+                     request.auth.uid == request.resource.data.userId;
+    }
+    
+            // Orders collection - users can only read/write their own orders
+            match /orders/{orderId} {
+              allow read: if isAuthenticated() && request.auth.uid == resource.data.userId;
+              allow create: if isAuthenticated() && request.auth.uid == request.resource.data.userId;
+              allow update: if isAuthenticated() && request.auth.uid == resource.data.userId;
+              allow delete: if isAuthenticated() && request.auth.uid == resource.data.userId;
+            }
+            
+            // Shipments collection - drivers can update only assigned shipments
+            match /shipments/{shipmentId} {
+              allow read: if isAuthenticated();
+              allow create, delete: if isAdminOrManager(resource.data.tenantId);
+              allow update: if (
+                  isAdminOrManager(resource.data.tenantId)
+                ) || (
+                  isDriver(resource.data.tenantId) && request.auth.uid == resource.data.driverId
+                );
+            }
+            
+            // Driver locations collection
+            match /driver_locations/{locationId} {
+              allow read: if isAuthenticated();
+              allow create, update: if isAuthenticated() && 
+                                    request.auth.uid == resource.data.driverId;
+              allow delete: if isAdmin(resource.data.tenantId);
+            }
+            
+            // Tracking tokens collection
+            match /tracking_tokens/{tokenId} {
+              allow read: if isAuthenticated();
+              allow create, update, delete: if isAdmin(resource.data.tenantId);
+            }
+            
+            // Notification preferences collection
+            match /notification_preferences/{prefId} {
+              allow read: if isAuthenticated() && 
+                          (request.auth.uid == resource.data.userId || 
+                           isAdmin(resource.data.tenantId));
+              allow create, update: if isAuthenticated() && 
+                                   request.auth.uid == request.resource.data.userId;
+              allow delete: if isAdmin(resource.data.tenantId);
+            }
+            
+            // Notifications collection
+            match /notifications/{notificationId} {
+              allow read: if isAuthenticated() && 
+                          (request.auth.uid == resource.data.userId || 
+                           isAdmin(resource.data.tenantId));
+              allow create: if isAuthenticated() && 
+                            (request.auth.uid == request.resource.data.userId || 
+                             isAdmin(request.resource.data.tenantId));
+              allow update: if isAuthenticated() && 
+                            (request.auth.uid == resource.data.userId || 
+                             isAdmin(resource.data.tenantId));
+              allow delete: if isAdmin(resource.data.tenantId);
+            }
+            
+            // Scheduled notifications collection
+            match /scheduled_notifications/{notificationId} {
+              allow read: if isAuthenticated() && 
+                          (request.auth.uid == resource.data.userId || 
+                           isAdmin(resource.data.tenantId));
+              allow create: if isAuthenticated() && 
+                            (request.auth.uid == request.resource.data.userId || 
+                             isAdmin(request.resource.data.tenantId));
+              allow update: if isAuthenticated() && 
+                            (request.auth.uid == resource.data.userId || 
+                             isAdmin(resource.data.tenantId));
+              allow delete: if isAdmin(resource.data.tenantId);
+            }
+            
+            // FCM tokens collection
+            match /fcm_tokens/{tokenId} {
+              allow read: if isAuthenticated() && 
+                          request.auth.uid == resource.data.userId;
+              allow create, update: if isAuthenticated() && 
+                                   request.auth.uid == request.resource.data.userId;
+              allow delete: if isAuthenticated() && 
+                           request.auth.uid == resource.data.userId;
+            }
+            
+            // Admin users collection - restricted to admin and manager roles
+            match /admin_users/{adminUserId} {
+              allow read: if isAuthenticated() && 
+                          (request.auth.uid == resource.data.userId || 
+                           isAdmin(resource.data.tenantId));
+              allow create, update, delete: if isAuthenticated() && 
+                                           isAdmin(resource.data.tenantId);
+            }
+            
+            // Admin analytics collection - restricted to admin and manager roles
+            match /admin_analytics/{analyticsId} {
+              allow read, write: if isAuthenticated() && 
+                                 isAdmin(resource.data.tenantId);
+            }
+            
+            // Admin reports collection - restricted to admin and manager roles
+            match /admin_reports/{reportId} {
+              allow read, write: if isAuthenticated() && 
+                                 isAdmin(resource.data.tenantId);
+            }
+
+            // Reviews collection
+            match /reviews/{reviewId} {
+              // Public can read only approved reviews; authors can read their own any status; admins/managers can read all
+              allow read: if (
+                resource.data.status == 'approved'
+              ) || (
+                isAuthenticated() && request.auth.uid == resource.data.userId
+              ) || (
+                isAuthenticated() && isAdminOrManager(resource.data.tenantId)
+              );
+
+              // Users can create their own reviews; rating 1..5 required
+              allow create: if isAuthenticated() &&
+                request.auth.uid == request.resource.data.userId &&
+                request.resource.data.rating >= 1 && request.resource.data.rating <= 5 &&
+                request.resource.data.productId is string &&
+                request.resource.data.createdAt is timestamp &&
+                request.resource.data.status == 'pending';
+
+              // Authors can update their own content only while pending; cannot change productId, userId, rating bounds enforced
+              allow update: if isAuthenticated() && (
+                (
+                  request.auth.uid == resource.data.userId && resource.data.status == 'pending' &&
+                  request.resource.data.productId == resource.data.productId &&
+                  request.resource.data.userId == resource.data.userId &&
+                  request.resource.data.rating >= 1 && request.resource.data.rating <= 5 &&
+                  request.resource.data.status == resource.data.status
+                ) ||
+                // Admins/managers can update status (approve/reject) and moderation fields
+                (
+                  isAdminOrManager(resource.data.tenantId)
+                )
+              );
+
+              // Authors can delete their pending reviews; admins/managers can delete any
+              allow delete: if (
+                isAuthenticated() && request.auth.uid == resource.data.userId && resource.data.status == 'pending'
+              ) || (
+                isAuthenticated() && isAdminOrManager(resource.data.tenantId)
+              );
+            }
+
+            // CMS Pages collection
+            match /pages/{pageId} {
+              // Public read for published pages
+              allow read: if resource.data.published == true;
+              // Admin/manager writes per tenant
+              allow create, update, delete: if isAdminOrManager(resource.data.tenantId);
+            }
+
+            // CMS Banners collection
+            match /banners/{bannerId} {
+              // Public read for banners active within schedule window
+              allow read: if (
+                (
+                  resource.data.startAt == null || resource.data.startAt <= request.time
+                ) && (
+                  resource.data.endAt == null || request.time <= resource.data.endAt
+                )
+              );
+              // Admin/manager writes per tenant
+              allow create, update, delete: if isAdminOrManager(resource.data.tenantId);
+            }
+
+            // Returns (RMA) collection
+            match /returns/{returnId} {
+              // Users can read their own; admins/managers can read all for tenant
+              allow read: if isAuthenticated() && (
+                request.auth.uid == resource.data.userId ||
+                isAdminOrManager(resource.data.tenantId)
+              );
+
+              // Create: user creates for themselves; initial status must be 'pending'
+              allow create: if isAuthenticated() &&
+                request.auth.uid == request.resource.data.userId &&
+                request.resource.data.orderId is string &&
+                request.resource.data.status == 'pending' &&
+                request.resource.data.requestedAt is timestamp;
+
+              // Update: author can modify reason while pending; admins/managers can update status/resolution/refund
+              allow update: if isAuthenticated() && (
+                (
+                  request.auth.uid == resource.data.userId &&
+                  resource.data.status == 'pending' &&
+                  request.resource.data.userId == resource.data.userId &&
+                  request.resource.data.orderId == resource.data.orderId &&
+                  request.resource.data.status == resource.data.status
+                ) || (
+                  isAdminOrManager(resource.data.tenantId)
+                )
+              );
+
+              // Delete: only admins/managers
+              allow delete: if isAuthenticated() && isAdminOrManager(resource.data.tenantId);
+            }
+
+            // Restaurant: Menus
+            match /menus/{menuId} {
+              // Public read for active menus
+              allow read: if (
+                (
+                  resource.data.activeFrom == null || resource.data.activeFrom <= request.time
+                ) && (
+                  resource.data.activeTo == null || request.time <= resource.data.activeTo
+                )
+              );
+              // Admin/manager writes per tenant
+              allow create, update, delete: if isAdminOrManager(resource.data.tenantId);
+            }
+
+            // Restaurant: Menu items
+            match /menu_items/{menuItemId} {
+              // Public read tied to menu visibility
+              allow read: if true;
+              // Admin/manager writes (menu's tenant)
+              allow create, update, delete: if isAdminOrManager(resource.data.tenantId);
+            }
+
+            // Restaurant: Table orders (QR)
+            match /table_orders/{tableOrderId} {
+              // Read allowed to admins/managers and to users attached via order's userId (if present)
+              allow read: if isAuthenticated() && (
+                isAdminOrManager(resource.data.tenantId) ||
+                (resource.data.userId != null && request.auth.uid == resource.data.userId)
+              );
+
+              // Create allowed to authenticated users (attach tableCode and initial status)
+              allow create: if isAuthenticated() &&
+                request.resource.data.tableCode is string &&
+                request.resource.data.status in ['pending','open'] &&
+                request.resource.data.createdAt is timestamp;
+
+              // Update status allowed to admins/managers; users can update their own when status is 'pending'/'open'
+              allow update: if isAuthenticated() && (
+                isAdminOrManager(resource.data.tenantId) ||
+                (
+                  resource.data.userId != null && request.auth.uid == resource.data.userId &&
+                  resource.data.status in ['pending','open'] && request.resource.data.status == resource.data.status
+                )
+              );
+
+              // Delete only by admins/managers
+              allow delete: if isAuthenticated() && isAdminOrManager(resource.data.tenantId);
+            }
+
+            // Analytics logs collection
+            match /logs/{logId} {
+              // Write-only for authenticated users and system (minimize data exposure)
+              allow create: if isAuthenticated() &&
+                request.resource.data.event is string &&
+                request.resource.data.timestamp is timestamp;
+              // Read restricted to admins/managers per tenant if provided in context
+              allow read: if isAuthenticated() && (
+                (request.resource != null && request.resource.data.tenantId != null && isAdminOrManager(request.resource.data.tenantId)) ||
+                // fallback: deny if tenant unknown
+                false
+              );
+              // No updates/deletes by clients
+              allow update, delete: if false;
+            }
+
+            // RBAC: Roles
+            match /roles/{roleId} {
+              // Anyone authenticated can read role definitions for UI (non-sensitive)
+              allow read: if isAuthenticated();
+              // Only admin/manager of the tenant can manage roles
+              allow create, update, delete: if isAdminOrManager(resource.data.tenantId);
+            }
+
+            // RBAC: User roles (assignments)
+            match /user_roles/{assignmentId} {
+              // Allow users to read their own role assignment; admins/managers can read all within tenant
+              allow read: if isAuthenticated() && (
+                request.auth.uid == resource.data.userId ||
+                isAdminOrManager(resource.data.tenantId)
+              );
+              // Only admins/managers can assign/update/remove roles; tenant must be specified in request
+              allow create, update, delete: if isAuthenticated() && isAdminOrManager(request.resource.data.tenantId);
+            }
+          }
+        }

@@ -1,0 +1,44 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    // Helper function to check if user is authenticated
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+    
+    // Helper function to check if user belongs to tenant
+    function belongsToTenant(tenantId) {
+      return isAuthenticated() && 
+             firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data.tenantId == tenantId;
+    }
+    
+    // Helper function to check if user has admin role
+    function isAdmin(tenantId) {
+      return belongsToTenant(tenantId) && 
+             firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data.role == 'admin';
+    }
+
+    // Product images - anyone can view, only admins can upload/delete
+    match /products/{productId}/images/{imageName} {
+      allow read: if isAuthenticated();
+      allow write: if isAdmin(firestore.get(/databases/(default)/documents/products/$(productId)).data.tenantId);
+    }
+    
+    // User profile images - users can manage their own images
+    match /users/{userId}/profile/{imageName} {
+      allow read: if isAuthenticated();
+      allow write: if isAuthenticated() && request.auth.uid == userId;
+    }
+    
+    // Tenant assets - only admins can manage
+    match /tenants/{tenantId}/assets/{assetName} {
+      allow read: if isAuthenticated();
+      allow write: if isAdmin(tenantId);
+    }
+    
+    // Default rule - deny all other access
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}
