@@ -15,6 +15,7 @@ export {
   sendBulkNotifications,
   processScheduledNotifications 
 } from './notifications';
+export { logServerEvent, checkApiLatency, checkPaymentFailures, onFirebaseAlerts } from './observability';
 
 // Export other functions as needed
 export const helloWorld = functions.https.onRequest((request, response) => {
